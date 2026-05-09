@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neon Polarization</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#050505;color:#ccc;font-family:'Segoe UI',Tahoma,sans-serif;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;filter:drop-shadow(0 0 10px rgba(0,255,255,0.4))}
+#ui{
+position:absolute;top:10px;left:10px;width:300px;
+background:rgba(10,10,20,0.85);border:1px solid #444;
+border-radius:6px;padding:12px;font-size:13px;
+box-shadow:0 0 10px rgba(0,255,255,0.15);
+}
+h2{margin:0 0 8px 0;font-size:16px;color:#0ff;text-shadow:0 0 8px #0ff}
+.row{display:flex;justify-content:space-between;margin:6px 0;align-items:center}
+label{color:#aaa}
+input[type=range]{width:180px;accent-color:#0ff}
+.val{color:#0f0;min-width:40px;text-align:right;font-family:monospace}
+button{
+width:100%;margin:4px 0;padding:8px;background:#111;color:#0ff;
+border:1px solid #0ff;border-radius:4px;cursor:pointer;font-size:13px;
+box-shadow:0 0 6px rgba(0,255,255,0.3);transition:all 0.2s
+}
+button:hover{background:#022;box-shadow:0 0 10px rgba(0,255,255,0.6)}
+#stats{
+position:absolute;top:10px;right:10px;
+background:rgba(10,10,20,0.85);border:1px solid #444;
+border-radius:6px;padding:10px 14px;font-size:12px;
+box-shadow:0 0 10px rgba(0,255,255,0.15);color:#0ff;
+}
+#hint{
+position:absolute;bottom:10px;left:0;right:0;text-align:center;
+font-size:12px;color:#666;pointer-events:none;
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+<h2>Neon Polarization</h2>
+<div class="row"><label>Incident angle θ</label><input id="inc" type="range" min="0" max="90" step="1" value="30"><span class="val" id="v-inc">30°</span></div>
+<div class="row"><label>Polarizer angle φ</label><input id="pol" type="range" min="0" max="180" step="5" value="45"><span class="val" id="v-pol">45°</span></div>
+<div class="row"><label>n₂ / n₁</label><input id="nratio" type="range" min="1" max="2" step="0.05" value="1.5"><span class="val" id="v-nratio">1.50</span></div>
+<div class="row"><label>Glow</label><input id="glow" type="range" min="0" max="50" value="15"><span class="val" id="v-glow">15</span></div>
+<div class="row"><label>Color mode</label><input id="colorMode" type="range" min="0" max="2" step="1" value="0"><span class="val" id="v-colorMode">0</span></div>
+<button id="modeMalus">Malus law</button>
+<button id="modeBrewster">Brewster angle</button>
+<button id="reset">Reset</button>
+<button id="pause">Pause</button>
+</div>
+<div id="stats">
+FPS: <span id="fps">0</span><br>
+Mode: <span id="mode">Malus</span><br>
+Trans: <span id="trans">0</span>%<br>
+Brewster: <span id="brewster">0</span>°
+</div>
+<div id="hint">Polarization — Malus: intensity ∝ cos²(θ−φ); Brewster: p-polarized reflection vanishes at θ_B = arctan(n₂/n₁); polarizer rotates</div>
+<script>
+(() => {
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let W, H;
+const resize = () => { W=canvas.width=innerWidth; H=canvas.height=innerHeight; };
+resize();
+window.addEventListener('resize', resize);
+
+// Parameters
+const params = {
+inc: 30,        // incident angle (deg)
+pol: 45,        // polarizer axis (deg)
+nratio: 1.5,    // n2/n1
+glow: 15,
+colorMode: 0,
+paused: false,
+mode: 'Malus' // 'Malus' | 'Brewster'
+};
+
+// Binding
+const bind = (id, target, prop, transform=v=>v, fmt=v=>v) => {
+const el = document.getElementById(id);
+el.addEventListener('input', () => {
+let val = parseFloat(el.value);
+target[prop] = transform(val);
+document.getElementById('v-'+id).textContent = fmt(val);
+});
+};
+bind('inc', params, 'inc', v=>v, v=>v+'°');
+bind('pol', params, 'pol', v=>v, v=>v+'°');
+bind('nratio', params, 'nratio', v=>v, v=>v.toFixed(2));
+bind('glow', params, 'glow', v=>v, v=>v);
+bind('colorMode', params, 'colorMode', v=>Math.round(v), v=>v);
+
+document.getElementById('modeMalus').onclick = () => { params.mode = 'Malus'; };
+document.getElementById('modeBrewster').onclick = () => { params.mode = 'Brewster'; };
+document.getElementById('reset').onclick = () => {
+params.inc=30; params.pol=45; params.nratio=1.5; params.glow=15; params.colorMode=0;
+updateInputs(); updateGlow();
+};
+document.getElementById('pause').onclick = () => {
+params.paused = !params.paused;
+document.getElementById('pause').textContent = params.paused ? 'Resume' : 'Pause';
+};
+
+function updateInputs() {
+document.getElementById('inc').value=params.inc; document.getElementById('v-inc').textContent=params.inc+'°';
+document.getElementById('pol').value=params.pol; document.getElementById('v-pol').textContent=params.pol+'°';
+document.getElementById('nratio').value=params.nratio; document.getElementById('v-nratio').textContent=params.nratio.toFixed(2);
+document.getElementById('glow').value=params.glow; document.getElementById('v-glow').textContent=params.glow;
+document.getElementById('colorMode').value=params.colorMode; document.getElementById('v-colorMode').textContent=params.colorMode;
+}
+
+function updateGlow() {
+canvas.style.filter = `drop-shadow(0 0 ${params.glow}px rgba(0,255,255,0.6))`;
+}
+updateGlow();
+
+function transformColor(hex, mode, t) {
+if (mode === 0) return hex;
+let r = parseInt(hex.slice(1,3),16)/255, g = parseInt(hex.slice(3,5),16)/255, b = parseInt(hex.slice(5,7),16)/255;
+const rgbToHsl = (r,g,b) => {
+const max=Math.max(r,g,b), min=Math.min(r,g,b);
+let h,s,l=(max+min)/2;
+if(max===min){h=s=0;}else{
+const d=max-min;
+s = l>0.5 ? d/(2-max-min) : d/(max+min);
+switch(max){
+case r: h = (g-b)/d + (g<b?6:0); break;
+case g: h = (b-r)/d + 2; break;
+case b: h = (r-g)/d + 4; break;
+}
+h/=6;
+}
+return [h,s,l];
+};
+const hslToRgb = (h,s,l) => {
+let r,g,b;
+if(s===0){r=g=b=l;}else{
+const hue2rgb=(p,q,t)=>{if(t<0)t+=1;if(t>1)t-=1;if(t<1/6)return p+(q-p)*6*t;if(t<1/2)return q;if(t<2/3)return p+(q-p)*(2/3-t)*6;return p;};
+const q = l<0.5 ? l*(1+s) : l+s-l*s;
+const p = 2*l-q;
+r = hue2rgb(p,q,h+1/3); g = hue2rgb(p,q,h); b = hue2rgb(p,q,h-1/3);
+}
+return [r,g,b];
+};
+let [h,s,l] = rgbToHsl(r,g,b);
+if (mode === 1) h = (h + 0.3) % 1;
+else if (mode === 2) { s = Math.min(1, s*1.5); h = (h + 0.1*Math.sin(t*0.2)) % 1; }
+const [nr,ng,nb] = hslToRgb(h,s,l);
+return `rgb(${Math.floor(nr*255)},${Math.floor(ng*255)},${Math.floor(nb*255)})`;
+}
+
+// Stats
+const elFps = document.getElementById('fps');
+const elMode = document.getElementById('mode');
+const elTrans = document.getElementById('trans');
+const elBrewster = document.getElementById('brewster');
+
+let lastTime = performance.now();
+let frames=0, accum=0;
+let time=0;
+
+function loop(now) {
+const dt = (now - lastTime)/1000;
+lastTime = now; frames++; accum += dt;
+if (accum >= 0.5) {
+elFps.textContent = (frames/accum).toFixed(1);
+frames=0; accum=0;
+}
+if (!params.paused) time += dt;
+
+ctx.fillStyle = '#050505';
+ctx.fillRect(0,0,W,H);
+
+const cx = W/2, cy = H/2;
+
+// Compute Brewster angle
+const brewsterDeg = Math.atan(params.nratio) * 180/Math.PI;
+elBrewster.textContent = brewsterDeg.toFixed(1);
+
+if (params.mode === 'Malus') {
+// Malus law: I = I0 cos²(θ_in - φ)
+const delta = (params.inc - params.pol) * Math.PI/180;
+const trans = Math.cos(delta) ** 2;
+elTrans.textContent = (trans*100).toFixed(0);
+elMode.textContent = 'Malus';
+
+// Draw incident wave (left) → polarizer (center) → transmitted (right)
+ctx.shadowColor = '#0ff'; ctx.shadowBlur = params.glow;
+
+// Incident E-field oscillation (show as wavy line)
+ctx.strokeStyle = transformColor('#00ffff', params.colorMode, time);
+ctx.lineWidth = 2;
+const waveY = cy - 100;
+ctx.beginPath();
+for (let x = 50; x < cx-50; x+=3) {
+const y = waveY + 20 * Math.sin((x - time*50) * 0.05 + params.inc*Math.PI/180);
+if (x===50) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+}
+ctx.stroke();
+
+// Polarizer bar (rotating line)
+ctx.save();
+ctx.translate(cx, waveY);
+ctx.rotate(params.pol * Math.PI/180);
+ctx.strokeStyle = '#ff00ff';
+ctx.lineWidth = 4;
+ctx.beginPath(); ctx.moveTo(-30,0); ctx.lineTo(30,0); ctx.stroke();
+ctx.restore();
+
+// Transmitted wave (right)
+ctx.strokeStyle = transformColor('#00ffff', params.colorMode, time);
+ctx.globalAlpha = trans;
+ctx.beginPath();
+for (let x = cx+50; x < W-50; x+=3) {
+const y = waveY + 20 * Math.sin((x - time*50) * 0.05 + params.pol*Math.PI/180);
+if (x===cx+50) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+}
+ctx.stroke();
+ctx.globalAlpha = 1;
+
+// Labels
+ctx.fillStyle = '#888'; ctx.shadowBlur = 0; ctx.font='12monospace'; ctx.textAlign='left';
+ctx.fillText(`Incident θ=${params.inc}°`, 50, waveY+50);
+ctx.fillText(`Polarizer φ=${params.pol}°`, cx-40, waveY+50);
+ctx.fillText(`Transmitted ${(trans*100).toFixed(0)}%`, cx+50, waveY+50);
+
+} else {
+// Brewster angle mode: show reflection at interface; p-polarized light vanishes at Brewster
+// Incident from medium n1 to n2 at angle inc. Reflection coefficient for p-pol: r_p = tan(θ_i - θ_t)/tan(θ_i + θ_t); at Brewster θ_i+θ_t=90°, r_p=0.
+const theta_i = params.inc * Math.PI/180;
+const sin_theta_t = Math.sin(theta_i) / params.nratio;
+if (sin_theta_t <= 1) {
+const theta_t = Math.asin(sin_theta_t);
+// Fresnel coefficients (amplitude) for p-polarized
+const r_p = Math.tan(theta_i - theta_t) / Math.tan(theta_i + theta_t);
+const r_s = -Math.sin(theta_i - theta_t) / Math.sin(theta_i + theta_t);
+const R_p = r_p * r_p;
+const R_s = r_s * r_s;
+const T_p = 1 - R_p; // for no absorption, transmittance power (approximate)
+elTrans.textContent = (T_p*100).toFixed(0);
+elMode.textContent = 'Brewster';
+
+// Draw interface line
+const ifaceY = cy;
+ctx.strokeStyle = '#666'; ctx.lineWidth = 2;
+ctx.beginPath(); ctx.moveTo(0, ifaceY); ctx.lineTo(W, ifaceY); ctx.stroke();
+
+// Incident ray from top-left to interface
+const startX = cx - 200;
+const startY = cy - 150;
+ctx.strokeStyle = '#0ff'; ctx.lineWidth = 2; ctx.shadowColor = '#0ff'; ctx.shadowBlur = params.glow;
+ctx.beginPath(); ctx.moveTo(startX, startY); ctx.lineTo(cx, ifaceY); ctx.stroke();
+
+// Reflected ray (angle reflection)
+const reflX = cx + 200;
+const reflY = startY;
+ctx.strokeStyle = '#f0f'; ctx.shadowColor = '#f0f';
+ctx.beginPath(); ctx.moveTo(cx, ifaceY); ctx.lineTo(reflX, reflY); ctx.stroke();
+
+// Transmitted ray (refraction)
+const transX = cx + 200 * (theta_t/theta_i); // scale roughly
+const transY = ifaceY + 150;
+ctx.strokeStyle = '#0f0'; ctx.shadowColor = '#0f0';
+ctx.beginPath(); ctx.moveTo(cx, ifaceY); ctx.lineTo(transX, transY); ctx.stroke();
+
+// Labels
+ctx.fillStyle = '#888'; ctx.shadowBlur = 0; ctx.font='12monospace'; ctx.textAlign='left';
+ctx.fillText(`n1→n2: n2/n1=${params.nratio.toFixed(2)}`, 10, 20);
+ctx.fillText(`θ_i=${params.inc}°, θ_t=${(theta_t*180/Math.PI).toFixed(1)}°`, 10, 40);
+ctx.fillText(`Brewster θ_B=${brewsterDeg.toFixed(1)}°`, 10, 60);
+ctx.fillText(`T_p≈${(T_p*100).toFixed(0)}%`, 10, 80);
+} else {
+elTrans.textContent = '—';
+elMode.textContent = 'Brewster (TIR)';
+}
+}
+
+requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
